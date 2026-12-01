@@ -508,6 +508,18 @@ export async function apiClient<T>(
 | `008_order_customer_date.sql` | 발주 날짜 필드 |
 | `009_seller_review_reason.sql` | 검토 사유 |
 | `010_vendor_proposals.sql` | 제안서 + curated_items |
+| `011_seller_product_favorites.sql` | 셀러별 인기 상품(즐겨찾기) |
+| `012_master_product_sold_out.sql` | 공급가 마스터 품절 상태 |
+| `013_seller_outbound_usage.sql` | 안내 문자 최근 사용 상품 |
+| `014_order_export_suffix.sql` | 같은 날 발주서 파일 구분(A, B, C…) |
+| `015_seller_growth.sql` | 셀러 자기계발·방송 기록·월간 목표 |
+| `016_seller_daily_goals.sql` | 일간 방송 목표 |
+| `017_order_hidden_from_admin.sql` | 관리자 발주 현황에서만 숨김 |
+| `018_order_history_import.sql` | 셀틱 원가 + 과거 발주 CSV 묶음 집계 |
+| `019_imported_batch_confirmed.sql` | 발주 묶음 관리자 확인 여부 |
+| `020_recompute_product_profit.sql` | 상품 마진·마진율 일괄 재계산 |
+| `021_seller_product_hidden.sql` | 셀러별 상품 숨김 |
+| `022_work_items.sql` | 업무 지시·셀러 문의 통합 게시판 |
 | `add_desired_price.sql` | 추천 희망가 |
 
 **규칙**
