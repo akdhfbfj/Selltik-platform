@@ -15,6 +15,7 @@ import {
   Package2,
   Send,
   Sparkles,
+  Truck,
   User,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ const NAV_LINKS = [
   { href: "/seller/outbound-sms", label: "안내 문자", icon: Send },
   { href: "/seller/reply", label: "답장 분석", icon: ClipboardPaste },
   { href: "/seller/orders", label: "발주", icon: FileText },
+  { href: "/seller/shipments", label: "송장", icon: Truck },
   { href: "/seller/recommend", label: "신상품 추천", icon: Sparkles },
   { href: "/seller/questions", label: "문의하기", icon: HelpCircle },
   { href: "/seller/account", label: "내 계정", icon: User },
