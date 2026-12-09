@@ -16,10 +16,10 @@ export async function GET() {
   }
 
   try {
-    // 셀러 응답: 목록·시각만 (운영진 상세·업체명·시트 표기는 넣지 않음)
-    const { shipments, fetchedAt } = await getShipmentsForShopName(shop.name, "seller");
+    // 셀러 응답: 목록·시각·백업 일부 못 읽음 여부만 (운영진 상세·업체명·시트 표기는 넣지 않음)
+    const { shipments, fetchedAt, backupIncomplete } = await getShipmentsForShopName(shop.name, "seller");
     return NextResponse.json(
-      { shipments, fetchedAt },
+      { shipments, fetchedAt, backupIncomplete },
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (e) {

@@ -4,6 +4,8 @@ import type { ShipmentItem } from "../shipments";
 export interface ShipmentsResponse {
   shipments: ShipmentItem[];
   fetchedAt: string;
+  /** 백업 파일 일부를 못 읽음 → '백업 일부 못 읽음' 안내 */
+  backupIncomplete?: boolean;
 }
 
 export interface AdminShipmentsResponse extends ShipmentsResponse {

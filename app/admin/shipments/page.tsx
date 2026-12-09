@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Eye } from "lucide-react";
 import AdminNav from "@/components/AdminNav";
+import BackupNotice from "@/components/BackupNotice";
 import ShipmentList from "@/components/ShipmentList";
 import { getShopShipmentsPreview } from "@/lib/api/shipments";
 import type { ShipmentItem } from "@/lib/shipments";
@@ -21,6 +22,7 @@ export default function AdminShipmentsPreviewPage() {
   /** 켜면 운영진 추가 정보(송장 출처·업체·번호 다름·시트 표기)를 숨겨 셀러 화면 그대로 */
   const [sellerView, setSellerView] = useState(false);
   const [fetchedAt, setFetchedAt] = useState("");
+  const [backupIncomplete, setBackupIncomplete] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -43,6 +45,7 @@ export default function AdminShipmentsPreviewPage() {
       setSheetNames(data.sheetNames);
       setMakerTabsUsed(data.makerTabsUsed);
       setFetchedAt(data.fetchedAt);
+      setBackupIncomplete(data.backupIncomplete === true);
     } catch (e) {
       setItems([]);
       setSheetNames([]);
@@ -111,6 +114,8 @@ export default function AdminShipmentsPreviewPage() {
             업체 탭을 읽지 못해 &apos;종합&apos; 송장만으로 보여 주고 있습니다 (셀러 화면도 같음). 서버 로그를 확인하세요.
           </div>
         )}
+
+        <BackupNotice show={!!shopId && backupIncomplete && !loading && !error} />
 
         {shopId ? (
           <ShipmentList

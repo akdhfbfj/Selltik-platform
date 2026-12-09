@@ -4,11 +4,15 @@
  *
  * 송장 정보: '종합' 우선, '종합'에 없으면 업체 탭(퍼스트, 히트컴퍼니 …)의 송장번호·택배사.
  * 업체 탭은 3분 캐시. 업체 탭을 못 읽으면 '종합'만으로 보여 주고 서버 로그에 남긴다.
+ * 백업 파일(BACKUP_SHEET_IDS)의 '종합'도 읽어 합친다 (겹치면 현재 우선). 못 읽은 백업은 건너뛰고
+ * backupIncomplete로 화면에 알린다.
  */
 
+import { mergeJonghapOrders, NO_BACKUP, parseBackupSheetIds, type BackupStatus } from "./backup-sheets";
 import {
   a1Range,
   DEFAULT_CACHE_TTL_MS,
+  JONGHAP_RANGE,
   listSheetTabs,
   readJonghapRows,
   readSheetRange,
@@ -37,23 +41,60 @@ export interface ShopShipments {
   fetchedAt: string;
   /** 업체 탭으로 송장을 보완했는지 (false면 '종합'만 사용) */
   makerTabsUsed: boolean;
+  /** 백업 파일 중 못 읽은 것이 있음 → 화면에 '백업 일부 못 읽음' */
+  backupIncomplete: boolean;
 }
 
 export interface ShipmentsDeps {
   readJonghap: () => Promise<SheetRows>;
   /** 업체 탭 → 키 색인. 실패하면 throw */
   loadMakerIndex: () => Promise<MakerIndex>;
+  /** 백업 파일 ID 목록 (BACKUP_SHEET_IDS). 없으면 [] */
+  backupSheetIds?: () => string[];
+  /** 백업 파일의 '종합' 탭 읽기 (읽기 전용). 실패하면 throw */
+  readBackupJonghap?: (spreadsheetId: string) => Promise<SheetRows>;
   log: (message: string) => void;
   today: () => string;
   now: () => number;
 }
 
-/** 업체 탭을 못 읽었을 때 다시 시도하기까지 (매 요청마다 실패 요청을 반복하지 않도록) */
+/** 업체 탭·백업을 못 읽었을 때 다시 시도하기까지 (매 요청마다 실패 요청을 반복하지 않도록) */
 const MAKER_FAILURE_RETRY_MS = 60_000;
 
 export function createShipmentsService(deps: ShipmentsDeps) {
   const makerCache = new TtlCache<MakerIndex | null>();
   let makerInflight: Promise<MakerIndex | null> | null = null;
+  /** 백업 파일별 실패 기억 (1분) */
+  const backupFailures = new TtlCache<true>();
+
+  /**
+   * 백업 파일들의 '종합' (적은 순서대로). 못 읽은 파일은 건너뛰고 failed로 센다 — 나머지는 정상 표시.
+   * 실패한 파일은 1분 동안 다시 읽지 않는다.
+   */
+  async function readBackups(): Promise<{ orders: SheetOrder[][]; status: BackupStatus }> {
+    const ids = deps.backupSheetIds?.() ?? [];
+    if (ids.length === 0 || !deps.readBackupJonghap) return { orders: [], status: NO_BACKUP };
+    const read = deps.readBackupJonghap;
+    const results = await Promise.all(
+      ids.map(async (id, i): Promise<SheetOrder[] | null> => {
+        if (backupFailures.get(id, deps.now())) return null;
+        try {
+          return parseJonghap(await read(id));
+        } catch (e) {
+          const err = e as { code?: string; message?: string };
+          deps.log(
+            `[shipments] 백업 ${i + 1}번째 파일의 '종합'을 읽지 못해 건너뜀: ${err.code ?? ""} ${err.message ?? String(e)}`.trim()
+          );
+          backupFailures.set(id, true, MAKER_FAILURE_RETRY_MS, deps.now());
+          return null;
+        }
+      })
+    );
+    return {
+      orders: results.filter((r): r is SheetOrder[] => r !== null),
+      status: { configured: ids.length, failed: results.filter((r) => r === null).length },
+    };
+  }
 
   /** 업체 탭 색인 (3분 캐시). 실패는 null로 1분 기억하고 로그 */
   function getMakerIndex(): Promise<MakerIndex | null> {
@@ -85,12 +126,14 @@ export function createShipmentsService(deps: ShipmentsDeps) {
    * '종합' 읽기 오류는 그대로 던진다.
    */
   async function getSheetSnapshot(): Promise<SheetSnapshot> {
-    const [rows, makerIndex] = await Promise.all([deps.readJonghap(), getMakerIndex()]);
-    const orders = parseJonghap(rows);
+    const [rows, makerIndex, backups] = await Promise.all([deps.readJonghap(), getMakerIndex(), readBackups()]);
+    // 백업 '종합' + 현재 '종합' (겹치면 현재 우선). 업체 탭은 현재 시트만
+    const orders = mergeJonghapOrders(parseJonghap(rows), backups.orders);
     const invoices = resolveInvoices(orders, makerIndex, INVOICE_OWNER_KEYS);
     return {
       orders,
       invoices,
+      backup: backups.status,
       makerTabsUsed: makerIndex !== null,
       today: deps.today(),
       fetchedAt: new Date(deps.now()).toISOString(),
@@ -104,7 +147,13 @@ export function createShipmentsService(deps: ShipmentsDeps) {
   ): Promise<ShopShipments> {
     const sheetNames = getSheetNamesForShop(shopName);
     if (sheetNames.length === 0) {
-      return { sheetNames, shipments: [], fetchedAt: new Date(deps.now()).toISOString(), makerTabsUsed: false };
+      return {
+        sheetNames,
+        shipments: [],
+        fetchedAt: new Date(deps.now()).toISOString(),
+        makerTabsUsed: false,
+        backupIncomplete: false,
+      };
     }
 
     const snap = await getSheetSnapshot();
@@ -116,6 +165,7 @@ export function createShipmentsService(deps: ShipmentsDeps) {
       }),
       fetchedAt: snap.fetchedAt,
       makerTabsUsed: snap.makerTabsUsed,
+      backupIncomplete: snap.backup.failed > 0,
     };
   }
 
@@ -125,6 +175,8 @@ export function createShipmentsService(deps: ShipmentsDeps) {
 export interface SheetSnapshot {
   orders: SheetOrder[];
   invoices: Map<SheetOrder, InvoiceResolution>;
+  /** 백업 '종합' 읽기 상태 */
+  backup: BackupStatus;
   makerTabsUsed: boolean;
   /** YYYY-MM-DD (KST) */
   today: string;
@@ -162,6 +214,9 @@ async function loadMakerIndexFromSheet(): Promise<MakerIndex> {
 const defaultService = createShipmentsService({
   readJonghap: () => readJonghapRows(),
   loadMakerIndex: loadMakerIndexFromSheet,
+  // 쉼표 구분, 비어 있으면 백업 없음. 현재 시트와 같은 ID는 뺀다
+  backupSheetIds: () => parseBackupSheetIds(process.env.BACKUP_SHEET_IDS, process.env.ORDER_SHEET_ID?.trim()),
+  readBackupJonghap: (spreadsheetId) => readSheetRange(JONGHAP_RANGE, { spreadsheetId }),
   log: (m) => console.error(m),
   today: () => todayKstIso(),
   now: () => Date.now(),

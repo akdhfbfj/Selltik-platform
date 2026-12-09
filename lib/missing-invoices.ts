@@ -46,7 +46,7 @@ export interface MakerDateGroup {
   missingCount: number;
   /** 그날 그 업체 전체 행 수 (클레임·셀틱 내부 제외, 송장 유무 무관) */
   totalCount: number;
-  /** 누락 = 전체 → '전체 누락', 아니면 '일부 누락' */
+  /** 누락 = 전체 → '파일 누락', 아니면 '일부 누락' */
   allMissing: boolean;
   elapsedDays: number | null;
   /** 펼치면: 셀러 발주서별 누락 행 */
@@ -63,6 +63,8 @@ export interface MakerMissingGroup {
   partialMissingDays: number;
   /** 보정 대기 행 수 */
   pendingFixCount: number;
+  /** 발주일(YYYY-MM-DD, 못 바꾸면 원문) → 보정 대기 행 수 */
+  pendingFixByDate: Record<string, number>;
 }
 
 export type CheckKind = "duplicate" | "duplicate_jonghap" | "multiple" | "malformed";
@@ -136,6 +138,7 @@ export function buildMissingInvoicesReport(
 ): MissingInvoicesReport {
   const missingByMaker = new Map<string, Map<string, OrderSheetCount>>();
   const pendingByMaker = new Map<string, number>();
+  const pendingByMakerDate = new Map<string, Record<string, number>>();
   /** 업체 + 발주일 → 그날 그 업체 전체 행 수 (송장 유무 무관) */
   const totalByMakerDate = new Map<string, number>();
   const checks = new Map<string, CheckSheet>();
@@ -188,6 +191,9 @@ export function buildMissingInvoicesReport(
     if (res ? res.source === "maker_tab" : false) {
       totals.pendingFix++;
       pendingByMaker.set(maker, (pendingByMaker.get(maker) ?? 0) + 1);
+      const byDate = pendingByMakerDate.get(maker) ?? {};
+      byDate[dateOf(o)] = (byDate[dateOf(o)] ?? 0) + 1;
+      pendingByMakerDate.set(maker, byDate);
       continue;
     }
     if (res ? res.source !== "none" : hasJonghap) continue;
@@ -235,6 +241,7 @@ export function buildMissingInvoicesReport(
         allMissingDays: summary.allMissingDays,
         partialMissingDays: summary.partialMissingDays,
         pendingFixCount: pendingByMaker.get(maker) ?? 0,
+        pendingFixByDate: pendingByMakerDate.get(maker) ?? {},
       };
     })
     .sort((a, b) => b.missingCount - a.missingCount || b.pendingFixCount - a.pendingFixCount || a.maker.localeCompare(b.maker, "ko"));
@@ -249,6 +256,152 @@ export function buildMissingInvoicesReport(
 function shortDate(iso: string): string {
   const m = iso.match(/^\d{4}-(\d{2})-(\d{2})$/);
   return m ? `${Number(m[1])}/${Number(m[2])}` : iso;
+}
+
+// ── 기본 보기(최근 7일, 날짜 중심) / 지난 미처리 보기 ─────────────
+
+/** 배지 문구: 그날 그 업체 전부 누락 → '파일 누락', 일부 → '일부 누락' */
+export function missingBadge(day: Pick<MakerDateGroup, "allMissing">): "파일 누락" | "일부 누락" {
+  return day.allMissing ? "파일 누락" : "일부 누락";
+}
+
+/** 기본 보기 한 줄 = 발주일 + 업체 */
+export interface RecentDateRow {
+  key: string;
+  maker: string;
+  day: MakerDateGroup;
+  /** 그날 그 업체 보정 대기 */
+  pendingFixCount: number;
+}
+
+/** 기간 보기 (기본 최근 7일 / 날짜 선택 / 기간 설정 모두 같은 모양) */
+export interface RangeView {
+  /** 조회 기간 (YYYY-MM-DD, 양 끝 포함) */
+  window: { from: string; to: string };
+  /** 한 줄 = 발주일 + 업체. 최신 날짜가 위, 같은 날은 누락 많은 업체부터 */
+  recent: RecentDateRow[];
+  /** 상단 요약 (기간 기준. 확인 필요 카드는 보고서 totals 그대로) */
+  recentTotals: { missing: number; fileMissingRows: number; partialMissingRows: number; pendingFix: number };
+  /** 업체별 묶음 (업체별 요청 복사용, 날짜는 오래된 순) */
+  recentByMaker: { maker: string; days: MakerDateGroup[]; missingCount: number }[];
+}
+
+export interface MissingViews extends RangeView {
+  /** 기본 보기 기간보다 오래된 미처리 (업체별 화면). 발주일을 날짜로 못 바꾼 것도 여기 */
+  older: MakerMissingGroup[];
+  olderMissing: number;
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** 보고서 → 발주일이 from~to(양 끝 포함)인 줄만, 날짜 중심 보기 */
+export function buildRangeView(report: Pick<MissingInvoicesReport, "makers">, from: string, to: string): RangeView {
+  const inWindow = (d: string) => ISO_DATE.test(d) && d >= from && d <= to;
+  const recent: RecentDateRow[] = [];
+  const recentByMaker: RangeView["recentByMaker"] = [];
+  let pendingFix = 0;
+
+  for (const g of report.makers) {
+    const days = g.days.filter((d) => inWindow(d.orderDate));
+    for (const d of days) {
+      recent.push({ key: d.key, maker: g.maker, day: d, pendingFixCount: g.pendingFixByDate[d.orderDate] ?? 0 });
+    }
+    if (days.length) {
+      recentByMaker.push({ maker: g.maker, days, missingCount: days.reduce((n, d) => n + d.missingCount, 0) });
+    }
+    pendingFix += Object.entries(g.pendingFixByDate)
+      .filter(([d]) => inWindow(d))
+      .reduce((n, [, c]) => n + c, 0);
+  }
+
+  recent.sort(
+    (a, b) =>
+      (a.day.orderDate !== b.day.orderDate ? (a.day.orderDate < b.day.orderDate ? 1 : -1) : 0) ||
+      b.day.missingCount - a.day.missingCount ||
+      a.maker.localeCompare(b.maker, "ko")
+  );
+  recentByMaker.sort((a, b) => b.missingCount - a.missingCount || a.maker.localeCompare(b.maker, "ko"));
+  const fileMissingRows = recent.filter((r) => r.day.allMissing).length;
+  return {
+    window: { from, to },
+    recent,
+    recentTotals: {
+      missing: recent.reduce((n, r) => n + r.day.missingCount, 0),
+      fileMissingRows,
+      partialMissingRows: recent.length - fileMissingRows,
+      pendingFix,
+    },
+    recentByMaker,
+  };
+}
+
+/** 화면에서 고른 조회 조건 (조회 버튼·Enter를 눌러야 반영) */
+export type MissingQuery =
+  | { mode: "recent" }
+  | { mode: "day"; date: string }
+  | { mode: "range"; from: string; to: string };
+
+export type ResolvedMissingQuery =
+  | { ok: true; from: string; to: string; includesToday: boolean }
+  | { ok: false; error: string };
+
+/**
+ * 조회 조건 → 기간. 최근 7일은 어제까지(오늘 제외), 날짜 선택·기간 설정은 고른 그대로
+ * (오늘을 포함하면 includesToday로 '아직 회신 전일 수 있음' 안내만). 시작·종료가 뒤바뀌면 바로잡는다.
+ */
+export function resolveMissingQuery(q: MissingQuery, todayIso: string, recentDays = 7): ResolvedMissingQuery {
+  if (q.mode === "recent") {
+    return { ok: true, from: addDaysIso(todayIso, -recentDays), to: addDaysIso(todayIso, -1), includesToday: false };
+  }
+  if (q.mode === "day") {
+    if (!ISO_DATE.test(q.date)) return { ok: false, error: "날짜를 고르세요." };
+    return { ok: true, from: q.date, to: q.date, includesToday: q.date >= todayIso };
+  }
+  if (!ISO_DATE.test(q.from) || !ISO_DATE.test(q.to)) return { ok: false, error: "시작일과 종료일을 모두 고르세요." };
+  const [from, to] = q.from <= q.to ? [q.from, q.to] : [q.to, q.from];
+  return { ok: true, from, to, includesToday: to >= todayIso };
+}
+
+/**
+ * 보고서 → 기본 보기(최근 N일, 어제까지) + 지난 미처리.
+ * 오늘(이후) 발주분은 아직 업체 회신 전이라 어느 쪽에도 넣지 않는다.
+ */
+export function splitMissingViews(report: Pick<MissingInvoicesReport, "makers">, todayIso: string, days = 7): MissingViews {
+  const to = addDaysIso(todayIso, -1);
+  const from = addDaysIso(todayIso, -days);
+  const isOlder = (d: string) => !ISO_DATE.test(d) || d < from;
+  const older: MakerMissingGroup[] = [];
+
+  for (const g of report.makers) {
+    const pendingEntries = Object.entries(g.pendingFixByDate);
+    const olderDays = g.days.filter((d) => isOlder(d.orderDate));
+    const olderPending = pendingEntries.filter(([d]) => isOlder(d)).reduce((n, [, c]) => n + c, 0);
+    if (olderDays.length || olderPending) {
+      const s = summarizeDays(olderDays);
+      older.push({
+        maker: g.maker,
+        missingCount: olderDays.reduce((n, d) => n + d.missingCount, 0),
+        days: olderDays,
+        allMissingDays: s.allMissingDays,
+        partialMissingDays: s.partialMissingDays,
+        pendingFixCount: olderPending,
+        pendingFixByDate: Object.fromEntries(pendingEntries.filter(([d]) => isOlder(d))),
+      });
+    }
+  }
+
+  older.sort((a, b) => b.missingCount - a.missingCount || b.pendingFixCount - a.pendingFixCount || a.maker.localeCompare(b.maker, "ko"));
+
+  return {
+    ...buildRangeView(report, from, to),
+    older,
+    olderMissing: older.reduce((n, g) => n + g.missingCount, 0),
+  };
 }
 
 /** 업체 제목줄 요약: 전체 누락 N일 · 일부 누락 N일 */

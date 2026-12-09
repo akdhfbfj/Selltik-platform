@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildClaimList, countBy } from "../lib/claims";
+import { buildClaimList, CLAIM_PERIODS, countBy, filterClaimsByPeriod, type ClaimPeriod } from "../lib/claims";
 import { buildMakerIndex, parseMakerTab, recipientKey, resolveInvoices } from "../lib/maker-tabs";
 import {
   buildDateRequestText,
   buildMakerRequestText,
   buildMissingInvoicesReport,
+  buildRangeView,
+  missingBadge,
+  resolveMissingQuery,
+  splitMissingViews,
   summarizeDays,
 } from "../lib/missing-invoices";
 import { SELLER_SHEET_ALIASES, shopNameForSheetLabel } from "../lib/seller-aliases";
@@ -110,6 +114,177 @@ describe("클레임 현황 (운영진)", () => {
       { value: "주주네", count: 2 },
       { value: "유승은", count: 1 },
     ]);
+  });
+});
+
+describe("송장 누락 기본 보기: 최근 7일(어제까지) 날짜 중심 / 지난 미처리", () => {
+  const report = buildMissingInvoicesReport(ORDERS, INVOICES, TODAY); // TODAY = 12/10 → 기간 12/3~12/9
+  const v = splitMissingViews(report, TODAY);
+
+  it("기간: 어제부터 거꾸로 7일 (오늘 제외)", () => {
+    assert.deepEqual(v.window, { from: "2026-12-03", to: "2026-12-09" });
+  });
+
+  it("한 줄 = 발주일 + 업체, 최신 날짜가 위, 파일 누락·일부 누락, 누락 N / 전체 M", () => {
+    assert.deepEqual(
+      v.recent.map((r) => [r.day.orderDate, r.maker, missingBadge(r.day), r.day.missingCount, r.day.totalCount]),
+      [
+        ["2026-12-09", "업체 탭 없음", "파일 누락", 1, 1],
+        ["2026-12-06", "업체 탭 없음", "파일 누락", 1, 1],
+        ["2026-12-03", "삼원무역", "일부 누락", 1, 2],
+      ]
+    );
+  });
+
+  it("상단 요약은 기본 보기 기준 (최근 7일)", () => {
+    assert.deepEqual(v.recentTotals, { missing: 3, fileMissingRows: 2, partialMissingRows: 1, pendingFix: 0 });
+  });
+
+  it("7일보다 오래된 건은 지난 미처리 (업체별, 보정 대기 포함)", () => {
+    assert.equal(v.olderMissing, 2);
+    assert.deepEqual(
+      v.older.map((g) => [g.maker, g.missingCount, g.pendingFixCount, g.days.map((d) => d.orderDate)]),
+      [["히트컴퍼니", 2, 1, ["2026-12-01"]]]
+    );
+    assert.deepEqual(report.makers.find((m) => m.maker === "히트컴퍼니")!.pendingFixByDate, { "2026-12-01": 1 });
+  });
+
+  it("업체별 묶어 복사: 기본 보기 기간 안의 날짜만, 파일 누락 날짜는 한 줄", () => {
+    const none = v.recentByMaker.find((m) => m.maker === "업체 탭 없음")!;
+    assert.deepEqual(none.days.map((d) => d.orderDate), ["2026-12-06", "2026-12-09"]);
+    assert.equal(
+      buildMakerRequestText(none.maker, none.days),
+      [
+        "[업체 탭 없음] 송장 회신 요청 2건",
+        "12/6 발주분 송장 전체(1건) 회신 부탁드립니다",
+        "12/9 발주분 송장 전체(1건) 회신 부탁드립니다",
+      ].join("\n\n")
+    );
+  });
+
+  it("줄별 요청 복사: 일부 누락은 빠진 건 목록 (셀러명·발주서명 없음)", () => {
+    const text = buildDateRequestText(v.recent[2].day);
+    assert.deepEqual(text.split("\n"), [
+      "12/3 발주분 송장 1건 회신 부탁드립니다 (전체 2건 중)",
+      "발주일\t상품명\t수량\t수령인",
+      "12/3\t컵\t2\t가상수령인4",
+    ]);
+    for (const name of ["일품몰", "12/3 일품몰", "26.12.3. 일품몰"]) assert.ok(!text.includes(name), name);
+  });
+
+  it("오늘 발주분은 기본 보기에도 지난 미처리에도 없음", () => {
+    const t = splitMissingViews(report, "2026-12-09"); // 12/9가 오늘 → 기간 12/2~12/8
+    assert.deepEqual(t.window, { from: "2026-12-02", to: "2026-12-08" });
+    const all = [...t.recent.map((r) => r.day.orderDate), ...t.older.flatMap((g) => g.days.map((d) => d.orderDate))];
+    assert.ok(!all.includes("2026-12-09"));
+    assert.deepEqual(t.recent.map((r) => r.day.orderDate), ["2026-12-06", "2026-12-03"]);
+    assert.equal(t.recentTotals.missing + t.olderMissing, report.totals.missing - 1);
+  });
+
+  it("발주일을 날짜로 못 바꾼 건은 지난 미처리로", () => {
+    const fake = {
+      makers: [
+        {
+          ...report.makers[0],
+          days: [{ ...report.makers[0].days[0], orderDate: "26.13.40", key: "x" }],
+          pendingFixByDate: { "26.13.40": 2 },
+        },
+      ],
+    };
+    const t = splitMissingViews(fake, TODAY);
+    assert.equal(t.recent.length, 0);
+    assert.deepEqual(t.older.map((g) => [g.days[0].orderDate, g.pendingFixCount]), [["26.13.40", 2]]);
+  });
+});
+
+describe("송장 누락 날짜 조회: 날짜 선택 / 기간 설정", () => {
+  const report = buildMissingInvoicesReport(ORDERS, INVOICES, TODAY); // TODAY = 12/10
+
+  it("최근 7일(기본)은 어제까지, 오늘 제외", () => {
+    assert.deepEqual(resolveMissingQuery({ mode: "recent" }, TODAY), {
+      ok: true,
+      from: "2026-12-03",
+      to: "2026-12-09",
+      includesToday: false,
+    });
+  });
+
+  it("날짜 선택: 그날 하루, 같은 형식(발주일+업체, 파일·일부 누락)", () => {
+    const r = resolveMissingQuery({ mode: "day", date: "2026-12-01" }, TODAY);
+    assert.ok(r.ok);
+    const v = buildRangeView(report, r.from, r.to);
+    assert.deepEqual(
+      v.recent.map((x) => [x.day.orderDate, x.maker, missingBadge(x.day), x.day.missingCount, x.day.totalCount, x.pendingFixCount]),
+      [["2026-12-01", "히트컴퍼니", "일부 누락", 2, 3, 1]]
+    );
+    assert.deepEqual(v.recentTotals, { missing: 2, fileMissingRows: 0, partialMissingRows: 1, pendingFix: 1 });
+    assert.deepEqual(v.recentByMaker.map((m) => [m.maker, m.missingCount]), [["히트컴퍼니", 2]]);
+  });
+
+  it("기간 설정: 시작~종료 포함, 최신 날짜가 위, 시작·종료가 뒤바뀌면 바로잡음", () => {
+    const r = resolveMissingQuery({ mode: "range", from: "2026-12-06", to: "2026-12-01" }, TODAY);
+    assert.deepEqual(r, { ok: true, from: "2026-12-01", to: "2026-12-06", includesToday: false });
+    const v = buildRangeView(report, "2026-12-01", "2026-12-06");
+    assert.deepEqual(v.recent.map((x) => [x.day.orderDate, x.maker]), [
+      ["2026-12-06", "업체 탭 없음"],
+      ["2026-12-03", "삼원무역"],
+      ["2026-12-01", "히트컴퍼니"],
+    ]);
+    assert.deepEqual(v.recentTotals, { missing: 4, fileMissingRows: 1, partialMissingRows: 2, pendingFix: 1 });
+  });
+
+  it("오늘을 고르면 안내만(includesToday), 오늘 발주분도 그대로 보여 줌", () => {
+    const r = resolveMissingQuery({ mode: "day", date: "2026-12-09" }, "2026-12-09");
+    assert.deepEqual(r, { ok: true, from: "2026-12-09", to: "2026-12-09", includesToday: true });
+    const v = buildRangeView(report, "2026-12-09", "2026-12-09");
+    assert.deepEqual(v.recent.map((x) => [x.day.orderDate, x.maker]), [["2026-12-09", "업체 탭 없음"]]);
+    const range = resolveMissingQuery({ mode: "range", from: "2026-12-01", to: "2026-12-09" }, "2026-12-09");
+    assert.ok(range.ok && range.includesToday);
+  });
+
+  it("날짜를 안 고르면 오류 (조회하지 않음)", () => {
+    assert.deepEqual(resolveMissingQuery({ mode: "day", date: "" }, TODAY), { ok: false, error: "날짜를 고르세요." });
+    assert.equal(resolveMissingQuery({ mode: "range", from: "2026-12-01", to: "" }, TODAY).ok, false);
+  });
+
+  it("기본 보기와 같은 기간이면 결과도 같음", () => {
+    const split = splitMissingViews(report, TODAY);
+    const range = buildRangeView(report, split.window.from, split.window.to);
+    assert.deepEqual(range.recent, split.recent);
+    assert.deepEqual(range.recentTotals, split.recentTotals);
+  });
+});
+
+describe("클레임 현황: 기간 선택 (최근 1개월 / 3개월 / 전체)", () => {
+  const items = [
+    { orderDate: "2026-08-31", id: "8월말" },
+    { orderDate: "2026-09-10", id: "9/10" },
+    { orderDate: "2026-09-11", id: "9/11" },
+    { orderDate: "2026-11-09", id: "11/9" },
+    { orderDate: "2026-11-10", id: "11/10" },
+    { orderDate: "2026-12-09", id: "12/9" },
+    { orderDate: "26.13.40", id: "날짜 원문" },
+  ];
+  const ids = (p: ClaimPeriod) => filterClaimsByPeriod(items, p, "2026-12-10").map((c) => c.id);
+
+  it("전체(기본)는 그대로, 날짜로 못 바꾼 행도 포함", () => {
+    assert.equal(CLAIM_PERIODS.find((p) => p.value === "all")!.label, "전체");
+    assert.equal(ids("all").length, items.length);
+  });
+
+  it("최근 1개월: 오늘 - 1개월 날짜부터", () => {
+    assert.deepEqual(ids("1m"), ["11/10", "12/9"]);
+  });
+
+  it("최근 3개월: 오늘 - 3개월 날짜부터, 날짜 원문 행은 빠짐", () => {
+    assert.deepEqual(ids("3m"), ["9/10", "9/11", "11/9", "11/10", "12/9"]);
+  });
+
+  it("말일 넘침: 5/31 기준 3개월 전은 2/28", () => {
+    assert.deepEqual(
+      filterClaimsByPeriod([{ orderDate: "2026-02-27" }, { orderDate: "2026-02-28" }], "3m", "2026-05-31"),
+      [{ orderDate: "2026-02-28" }]
+    );
   });
 });
 

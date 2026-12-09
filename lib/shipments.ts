@@ -2,7 +2,7 @@
  * 셀러 송장 조회 — 시트 주문 → 셀러 화면 목록 (순수 함수, DB·네트워크 없음)
  */
 
-import { getTrackingUrl, resolveCourier } from "./courier-links";
+import { getTrackingLinks, getTrackingUrl, resolveCourier, type TrackingLink } from "./courier-links";
 import type { InvoiceResolution, InvoiceSource } from "./maker-tabs";
 import {
   daysBetween,
@@ -31,6 +31,8 @@ export interface ShipmentAdminDetail {
 export interface ShipmentItem extends SellerOrderView {
   /** 택배사 조회 링크 (모르는 택배사·송장 없음이면 null) */
   trackingUrl: string | null;
+  /** 번호별 조회 링크 (한 칸에 번호가 여러 개면 각각, '발송됨'이 아니면 []) */
+  trackingLinks: TrackingLink[];
   /** 정리된 택배사 이름 (모르면 시트 표기 그대로) */
   courierLabel: string;
   /** '송장 대기'일 때만 발주일부터 지난 일수 (그 밖은 null) */
@@ -84,6 +86,7 @@ export function buildShipmentList(
     const item: ShipmentItem = {
       ...view,
       trackingUrl: view.status === "발송됨" ? getTrackingUrl(effective.courier, effective.invoiceNo) : null,
+      trackingLinks: view.status === "발송됨" ? getTrackingLinks(effective.courier, effective.invoiceNo) : [],
       courierLabel: courierLabelFor(effective.courier),
       waitingDays: days === null ? null : Math.max(0, days),
     };

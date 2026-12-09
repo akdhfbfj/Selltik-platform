@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getTrackingUrl, resolveCourier } from "../lib/courier-links";
+import { getTrackingLinks, getTrackingUrl, resolveCourier, splitInvoiceNumbers } from "../lib/courier-links";
 
 describe("resolveCourier", () => {
   it("표기가 달라도 같은 택배사", () => {
@@ -47,5 +47,36 @@ describe("getTrackingUrl", () => {
     assert.equal(getTrackingUrl("가상택배", "123"), null);
     assert.equal(getTrackingUrl("롯데", ""), null);
     assert.equal(getTrackingUrl("롯데", " - "), null);
+  });
+});
+
+describe("송장번호 여러 개: 번호마다 조회 링크", () => {
+  it("splitInvoiceNumbers: 9자리 이상 덩어리가 2개 이상이면 각각, 아니면 원문 하나", () => {
+    assert.deepEqual(splitInvoiceNumbers("111111111111, 222222222222"), ["111111111111", "222222222222"]);
+    assert.deepEqual(splitInvoiceNumbers("1111-2222-3333\n4444-5555-6666 / 777777777777"), [
+      "111122223333",
+      "444455556666",
+      "777777777777",
+    ]);
+    assert.deepEqual(splitInvoiceNumbers(" 1234-5678-9012 "), ["1234-5678-9012"]);
+    assert.deepEqual(splitInvoiceNumbers(""), []);
+  });
+
+  it("getTrackingLinks: 번호마다 각각 링크", () => {
+    const links = getTrackingLinks("CJ대한통운", "111111111111/222222222222");
+    assert.deepEqual(links.map((l) => l.invoiceNo), ["111111111111", "222222222222"]);
+    assert.ok(links[0].url?.endsWith("=111111111111"));
+    assert.ok(links[1].url?.endsWith("=222222222222"));
+  });
+
+  it("모르는 택배사면 번호는 보이고 링크만 null, 한 개면 원문 그대로", () => {
+    assert.deepEqual(getTrackingLinks("가상택배", "111111111111 222222222222"), [
+      { invoiceNo: "111111111111", url: null },
+      { invoiceNo: "222222222222", url: null },
+    ]);
+    const one = getTrackingLinks("롯데", "1234-5678-9012");
+    assert.equal(one.length, 1);
+    assert.equal(one[0].invoiceNo, "1234-5678-9012");
+    assert.ok(one[0].url?.includes("123456789012"));
   });
 });

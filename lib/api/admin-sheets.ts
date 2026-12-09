@@ -7,6 +7,8 @@ interface SheetMeta {
   fetchedAt: string;
   /** false면 업체 탭을 못 읽어 '종합'만 사용 */
   makerTabsUsed: boolean;
+  /** 백업 파일 일부를 못 읽음 → '백업 일부 못 읽음' 안내 */
+  backupIncomplete?: boolean;
 }
 
 export interface AdminClaimsResponse extends SheetMeta {

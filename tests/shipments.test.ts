@@ -54,7 +54,7 @@ describe("buildShipmentList", () => {
   it("허용 열 + 조회 링크·택배사 이름·대기 일수만", () => {
     assert.deepEqual(Object.keys(list[0]).sort(), [
       "claim", "courier", "courierLabel", "fileName", "invoiceNo", "isClaim", "orderDate", "productName",
-      "quantity", "recipientName", "status", "trackingUrl", "waitingDays",
+      "quantity", "recipientName", "status", "trackingLinks", "trackingUrl", "waitingDays",
     ]);
     const json = JSON.stringify(list);
     for (const leak of ["010-0000", "가상시", "00000", "13000", "가상주문자", "띵동이네", "가상수령인3", "9999"]) {
@@ -69,9 +69,13 @@ describe("buildShipmentList", () => {
     assert.equal(a.courierLabel, "롯데택배");
     assert.equal(a.waitingDays, null);
 
+    assert.equal(a.trackingLinks.length, 1);
+    assert.equal(a.trackingLinks[0].url, a.trackingUrl);
+
     const b = list.find((i) => i.productName === "상품B")!;
     assert.equal(b.status, "송장 대기");
     assert.equal(b.trackingUrl, null);
+    assert.deepEqual(b.trackingLinks, []);
     assert.equal(b.waitingDays, 7);
   });
 

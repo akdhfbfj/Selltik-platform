@@ -161,25 +161,31 @@ function InvoiceCell({ item }: { item: ShipmentItem }) {
       </>
     );
   }
-  if (!item.trackingUrl) {
-    return (
-      <>
-        <span className="font-mono text-slate-700">{item.invoiceNo}</span>
-        <AdminInvoiceDetail item={item} />
-      </>
-    );
-  }
+  // 번호가 여러 개면 한 줄에 하나씩, 번호마다 조회 링크
+  const links = item.trackingLinks?.length
+    ? item.trackingLinks
+    : [{ invoiceNo: item.invoiceNo, url: item.trackingUrl }];
   return (
     <>
-      <a
-        href={item.trackingUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 font-mono text-emerald-700 underline-offset-2 hover:underline"
-      >
-        {item.invoiceNo}
-        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-      </a>
+      <ul className="flex flex-col gap-0.5">
+        {links.map((l, i) => (
+          <li key={`${l.invoiceNo}-${i}`}>
+            {l.url ? (
+              <a
+                href={l.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-emerald-700 underline-offset-2 hover:underline"
+              >
+                {l.invoiceNo}
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </a>
+            ) : (
+              <span className="whitespace-nowrap font-mono text-slate-700">{l.invoiceNo}</span>
+            )}
+          </li>
+        ))}
+      </ul>
       <AdminInvoiceDetail item={item} />
     </>
   );

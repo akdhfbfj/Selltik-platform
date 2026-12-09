@@ -66,6 +66,28 @@ export function resolveCourier(name: string): { code: CourierCode; name: string 
   return hit ? { code: hit.code, name: hit.name } : null;
 }
 
+/**
+ * 송장 칸 → 번호 목록. 9자리 이상 숫자 덩어리가 2개 이상이면 각각(하이픈 제거),
+ * 아니면 칸 원문 하나(앞뒤 공백 제거). 빈 칸이면 [].
+ */
+export function splitInvoiceNumbers(invoiceNo: string): string[] {
+  const text = invoiceNo.trim();
+  if (!text) return [];
+  const runs = text.replace(/[-‐‑–—]/g, "").match(/\d{9,}/g);
+  return runs && runs.length >= 2 ? runs : [text];
+}
+
+export interface TrackingLink {
+  invoiceNo: string;
+  /** 모르는 택배사면 null */
+  url: string | null;
+}
+
+/** 번호마다 조회 링크 (한 칸에 번호가 여러 개면 각각) */
+export function getTrackingLinks(courierName: string, invoiceNo: string): TrackingLink[] {
+  return splitInvoiceNumbers(invoiceNo).map((n) => ({ invoiceNo: n, url: getTrackingUrl(courierName, n) }));
+}
+
 /** 택배사 + 송장번호 → 조회 링크. 모르는 택배사이거나 송장번호가 비면 null */
 export function getTrackingUrl(courierName: string, invoiceNo: string): string | null {
   const resolved = resolveCourier(courierName);

@@ -25,6 +25,7 @@ export async function GET() {
         today: snap.today,
         fetchedAt: snap.fetchedAt,
         makerTabsUsed: snap.makerTabsUsed,
+        backupIncomplete: snap.backup.failed > 0,
       },
       { headers: { "Cache-Control": "private, no-store" } }
     );

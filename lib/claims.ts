@@ -7,7 +7,7 @@ import type { ClaimKind, ReturnStage } from "./claim-status";
 import { NO_MAKER_TAB, type InvoiceResolution } from "./maker-tabs";
 import { shopNameForSheetLabel } from "./seller-aliases";
 import { claimStatusOf, daysBetween, type SheetOrder } from "./sheet-orders";
-import { formatOrderSheetTitle } from "./shipments";
+import { addMonthsIso, formatOrderSheetTitle } from "./shipments";
 
 export interface AdminClaimItem {
   /** YYYY-MM-DD, 못 바꾸면 원문 */
@@ -69,6 +69,29 @@ export function buildClaimList(
       if (a.orderDate !== b.orderDate) return a.orderDate < b.orderDate ? -1 : 1;
       return a.sourceRow - b.sourceRow;
     });
+}
+
+/** 조회 기간: 최근 1개월 / 3개월 / 전체 (기본 전체) */
+export type ClaimPeriod = "1m" | "3m" | "all";
+
+export const CLAIM_PERIODS: { value: ClaimPeriod; label: string }[] = [
+  { value: "1m", label: "최근 1개월" },
+  { value: "3m", label: "최근 3개월" },
+  { value: "all", label: "전체" },
+];
+
+/**
+ * 기간으로 거르기: 발주일이 (오늘 - N개월) 이후인 클레임. '전체'는 그대로.
+ * 발주일을 날짜로 못 바꾼 행은 기간 조회에서 빠지고 '전체'에서만 보인다.
+ */
+export function filterClaimsByPeriod<T extends Pick<AdminClaimItem, "orderDate">>(
+  items: readonly T[],
+  period: ClaimPeriod,
+  todayIso: string
+): T[] {
+  if (period === "all") return [...items];
+  const from = addMonthsIso(todayIso, period === "1m" ? -1 : -3);
+  return items.filter((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.orderDate) && c.orderDate >= from);
 }
 
 /** 값별 건수 (많은 순) */

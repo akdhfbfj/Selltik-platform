@@ -9,40 +9,26 @@ import {
   peekAdminApiData,
   prefetchAdminTab,
 } from "@/lib/admin-api-cache";
-import {
-  BarChart3,
-  Building2,
-  ClipboardList,
-  Home,
-  Inbox,
-  LogOut,
-  Menu,
-  MessagesSquare,
-  Package,
-  Package2,
-  PackageX,
-  RotateCcw,
-  Users,
-  X,
-} from "lucide-react";
+import { Home, LogOut, Menu, Package2, X } from "lucide-react";
 
 function navActive(pathname: string, href: string): boolean {
   if (href === "/admin") return pathname === "/admin";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-const LINKS = [
+/** 아이콘은 홈만, 나머지는 글자만 */
+const LINKS: readonly { href: string; label: string; icon?: typeof Home }[] = [
   { href: "/admin", label: "홈", icon: Home },
-  { href: "/admin/board", label: "업무·문의", icon: MessagesSquare },
-  { href: "/admin/products", label: "공급가", icon: Package },
-  { href: "/admin/orders", label: "발주 현황", icon: ClipboardList },
-  { href: "/admin/claims", label: "클레임", icon: RotateCcw },
-  { href: "/admin/missing-invoices", label: "송장 누락", icon: PackageX },
-  { href: "/admin/finance", label: "자금 흐름", icon: BarChart3 },
-  { href: "/inbox", label: "셀러 추천함", icon: Inbox },
-  { href: "/", label: "업체 컨택", icon: Building2 },
-  { href: "/admin/shops", label: "셀러 계정", icon: Users },
-] as const;
+  { href: "/admin/board", label: "업무·문의" },
+  { href: "/admin/products", label: "공급가" },
+  { href: "/admin/orders", label: "발주 현황" },
+  { href: "/admin/claims", label: "클레임" },
+  { href: "/admin/missing-invoices", label: "송장 누락" },
+  { href: "/admin/finance", label: "자금 흐름" },
+  { href: "/inbox", label: "셀러 추천함" },
+  { href: "/", label: "업체 컨택" },
+  { href: "/admin/shops", label: "셀러 계정" },
+];
 
 export default function AdminNav() {
   const pathname = usePathname();
@@ -75,8 +61,8 @@ export default function AdminNav() {
 
   const linkClass = (href: string, compact = false) => {
     const active = navActive(pathname, href);
-    return `flex items-center gap-2 rounded-lg font-medium transition ${
-      compact ? "px-3 py-2.5 text-sm" : "px-3 py-2 text-sm"
+    return `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition ${
+      compact ? "px-3 py-2.5 text-sm" : "px-2.5 py-2 text-sm"
     } ${
       active ? "bg-brand-50 text-brand-700" : "text-slate-600 hover:bg-slate-100"
     }`;
@@ -98,7 +84,7 @@ export default function AdminNav() {
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
-          <nav className="hidden items-center gap-1 lg:flex">
+          <nav className="hidden items-center gap-0.5 xl:flex">
             {LINKS.map(({ href, label, icon: Icon }) => (
               <Link
                 key={href}
@@ -107,7 +93,7 @@ export default function AdminNav() {
                 onPointerEnter={() => prefetchAdminTab(href)}
                 onFocus={() => prefetchAdminTab(href)}
               >
-                <Icon className="h-4 w-4" />
+                {Icon && <Icon className="h-4 w-4" />}
                 {label}
               </Link>
             ))}
@@ -116,7 +102,7 @@ export default function AdminNav() {
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 xl:hidden"
             aria-label={menuOpen ? "메뉴 닫기" : "메뉴 열기"}
             aria-expanded={menuOpen}
           >
@@ -138,11 +124,11 @@ export default function AdminNav() {
         <>
           <button
             type="button"
-            className="fixed inset-0 z-30 bg-slate-900/20 lg:hidden"
+            className="fixed inset-0 z-30 bg-slate-900/20 xl:hidden"
             aria-label="메뉴 닫기"
             onClick={() => setMenuOpen(false)}
           />
-          <nav className="relative z-40 border-t border-slate-200 bg-white px-4 py-2 lg:hidden">
+          <nav className="relative z-40 border-t border-slate-200 bg-white px-4 py-2 xl:hidden">
             <div className="flex flex-col gap-0.5">
               {LINKS.map(({ href, label, icon: Icon }) => (
                 <Link
@@ -153,7 +139,7 @@ export default function AdminNav() {
                   onFocus={() => prefetchAdminTab(href)}
                   onClick={() => setMenuOpen(false)}
                 >
-                  <Icon className="h-4 w-4" />
+                  {Icon && <Icon className="h-4 w-4" />}
                   {label}
                 </Link>
               ))}

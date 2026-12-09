@@ -3,9 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import AdminNav from "@/components/AdminNav";
+import BackupNotice from "@/components/BackupNotice";
 import { getAdminClaims } from "@/lib/api/admin-sheets";
 import { CLAIM_LABELS } from "@/lib/claim-status";
-import { countBy, type AdminClaimItem } from "@/lib/claims";
+import {
+  CLAIM_PERIODS,
+  countBy,
+  filterClaimsByPeriod,
+  type AdminClaimItem,
+  type ClaimPeriod,
+} from "@/lib/claims";
 
 /**
  * 운영진 클레임 현황: '종합' 클레임 행 전체.
@@ -61,9 +68,12 @@ function CountList({
 }
 
 export default function AdminClaimsPage() {
-  const [claims, setClaims] = useState<AdminClaimItem[]>([]);
+  const [allClaims, setAllClaims] = useState<AdminClaimItem[]>([]);
+  const [today, setToday] = useState("");
+  const [period, setPeriod] = useState<ClaimPeriod>("all");
   const [fetchedAt, setFetchedAt] = useState("");
   const [makerTabsUsed, setMakerTabsUsed] = useState(true);
+  const [backupIncomplete, setBackupIncomplete] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [status, setStatus] = useState(ALL);
@@ -75,9 +85,11 @@ export default function AdminClaimsPage() {
     setError("");
     try {
       const data = await getAdminClaims();
-      setClaims(data.claims);
+      setAllClaims(data.claims);
+      setToday(data.today);
       setFetchedAt(data.fetchedAt);
       setMakerTabsUsed(data.makerTabsUsed);
+      setBackupIncomplete(data.backupIncomplete === true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "클레임 정보를 불러오지 못했습니다.");
     } finally {
@@ -88,6 +100,12 @@ export default function AdminClaimsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // 기간(기본 전체)으로 먼저 거르고, 건수 표·필터·목록은 그 안에서
+  const claims = useMemo(
+    () => (today ? filterClaimsByPeriod(allClaims, period, today) : allClaims),
+    [allClaims, period, today]
+  );
 
   const statusCounts = useMemo(() => {
     const counts = countBy(claims, (c) => c.label);
@@ -138,13 +156,31 @@ export default function AdminClaimsPage() {
           </button>
         </div>
 
+        <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="group" aria-label="조회 기간">
+          {CLAIM_PERIODS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              onClick={() => setPeriod(p.value)}
+              aria-pressed={period === p.value}
+              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition ${
+                period === p.value ? "bg-blue-600 font-medium text-white" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <BackupNotice show={backupIncomplete && !loading && !error} />
+
         {!makerTabsUsed && !loading && !error && (
           <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             업체 탭을 읽지 못해 업체가 &apos;업체 탭 없음&apos;으로 보일 수 있습니다. 서버 로그를 확인하세요.
           </div>
         )}
 
-        {loading && claims.length === 0 ? (
+        {loading && allClaims.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
             <Loader2 className="h-5 w-5 animate-spin" />
             불러오는 중…
