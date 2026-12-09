@@ -53,3 +53,31 @@ describe("운영진 송장 미리보기 — middleware 보호 (기존 방식 그
     assert.equal(res.status, 401);
   });
 });
+
+describe("운영진 클레임 현황·송장 누락 — middleware 보호 (기존 admin_session 그대로)", () => {
+  for (const api of ["/api/admin/claims", "/api/admin/missing-invoices"]) {
+    it(`${api}: 로그인 없이 401`, async () => {
+      assert.equal((await middleware(req(api))).status, 401);
+    });
+
+    it(`${api}: 틀린 세션 쿠키도 401`, async () => {
+      assert.equal((await middleware(req(api, "admin_session=wrong"))).status, 401);
+    });
+
+    it(`${api}: 셀러 쿠키 흉내로 우회 불가`, async () => {
+      assert.equal((await middleware(req(api, "sb-access-token=x; seller=1"))).status, 401);
+    });
+
+    it(`${api}: 올바른 세션이면 통과`, async () => {
+      assert.notEqual((await middleware(req(api, `admin_session=${FAKE_SESSION}`))).status, 401);
+    });
+  }
+
+  for (const page of ["/admin/claims", "/admin/missing-invoices"]) {
+    it(`페이지 ${page}: 로그인 없이 /login 으로 이동`, async () => {
+      const res = await middleware(req(page));
+      assert.equal(res.status, 307);
+      assert.ok(res.headers.get("location")?.includes("/login"));
+    });
+  }
+});

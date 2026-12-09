@@ -70,7 +70,9 @@ export function resolveCourier(name: string): { code: CourierCode; name: string 
 export function getTrackingUrl(courierName: string, invoiceNo: string): string | null {
   const resolved = resolveCourier(courierName);
   if (!resolved) return null;
-  const digits = invoiceNo.replace(/[\s\-‐‑–—]/g, "");
+  // 한 칸에 번호가 여러 개면 첫 번호로 조회
+  const runs = invoiceNo.replace(/[-‐‑–—]/g, "").match(/\d{9,}/g);
+  const digits = runs && runs.length >= 2 ? runs[0] : invoiceNo.replace(/[\s\-‐‑–—]/g, "");
   if (!digits) return null;
   const info = COURIERS.find((c) => c.code === resolved.code)!;
   return info.url(encodeURIComponent(digits));

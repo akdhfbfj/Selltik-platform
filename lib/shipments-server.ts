@@ -19,12 +19,14 @@ import {
 import {
   buildMakerIndex,
   parseMakerTab,
+  recipientKey,
   resolveInvoices,
   selectMakerTabs,
+  type InvoiceResolution,
   type MakerIndex,
 } from "./maker-tabs";
-import { getSheetNamesForShop } from "./seller-aliases";
-import { parseJonghap, todayKstIso } from "./sheet-orders";
+import { getSheetNamesForShop, shopNameForSheetLabel } from "./seller-aliases";
+import { parseJonghap, todayKstIso, type SheetOrder } from "./sheet-orders";
 import { buildShipmentList, type ShipmentItem } from "./shipments";
 
 export type ShipmentsAudience = "seller" | "admin";
@@ -78,33 +80,69 @@ export function createShipmentsService(deps: ShipmentsDeps) {
     return makerInflight;
   }
 
+  /**
+   * '종합' 전체 + 송장 합치기 결과. 셀러 송장·클레임 현황·송장 누락 화면이 모두 이것을 쓴다.
+   * '종합' 읽기 오류는 그대로 던진다.
+   */
+  async function getSheetSnapshot(): Promise<SheetSnapshot> {
+    const [rows, makerIndex] = await Promise.all([deps.readJonghap(), getMakerIndex()]);
+    const orders = parseJonghap(rows);
+    const invoices = resolveInvoices(orders, makerIndex, INVOICE_OWNER_KEYS);
+    return {
+      orders,
+      invoices,
+      makerTabsUsed: makerIndex !== null,
+      today: deps.today(),
+      fetchedAt: new Date(deps.now()).toISOString(),
+    };
+  }
+
   /** DB 셀러명(shops.name) → 그 셀러 화면의 송장 목록. '종합' 읽기 오류는 그대로 던진다 */
   async function getShipmentsForShopName(
     shopName: string,
     audience: ShipmentsAudience = "seller"
   ): Promise<ShopShipments> {
     const sheetNames = getSheetNamesForShop(shopName);
-    const fetchedAt = new Date(deps.now()).toISOString();
     if (sheetNames.length === 0) {
-      return { sheetNames, shipments: [], fetchedAt, makerTabsUsed: false };
+      return { sheetNames, shipments: [], fetchedAt: new Date(deps.now()).toISOString(), makerTabsUsed: false };
     }
 
-    const [rows, makerIndex] = await Promise.all([deps.readJonghap(), getMakerIndex()]);
-    const orders = parseJonghap(rows);
-    const invoices = resolveInvoices(orders, makerIndex);
+    const snap = await getSheetSnapshot();
     return {
       sheetNames,
-      shipments: buildShipmentList(orders, sheetNames, deps.today(), {
-        invoices,
+      shipments: buildShipmentList(snap.orders, sheetNames, snap.today, {
+        invoices: snap.invoices,
         includeAdminDetail: audience === "admin",
       }),
-      fetchedAt,
-      makerTabsUsed: makerIndex !== null,
+      fetchedAt: snap.fetchedAt,
+      makerTabsUsed: snap.makerTabsUsed,
     };
   }
 
-  return { getShipmentsForShopName, clearMakerCache: () => makerCache.clear() };
+  return { getShipmentsForShopName, getSheetSnapshot, clearMakerCache: () => makerCache.clear() };
 }
+
+export interface SheetSnapshot {
+  orders: SheetOrder[];
+  invoices: Map<SheetOrder, InvoiceResolution>;
+  makerTabsUsed: boolean;
+  /** YYYY-MM-DD (KST) */
+  today: string;
+  fetchedAt: string;
+}
+
+/** 번호 중복 판단용 셀러 구분: 시트 표기 → DB 셀러명 (주주네·주주픽은 같은 셀러) */
+export function sellerKeyOfOrder(o: SheetOrder): string {
+  return shopNameForSheetLabel(o.sellerName || o.sellerNameRaw) || "(업체명 없음)";
+}
+
+/** 번호 중복 판단용 수령인 구분: 이름 + 연락처1 끝 4자리 (같으면 합포장으로 허용) */
+export function recipientKeyOfOrder(o: SheetOrder): string {
+  return recipientKey(o.recipientName, o.phone1);
+}
+
+/** resolveInvoices에 넘기는 번호 중복 판단 기준 (셀러 화면·운영진 화면·check-sheet 공통) */
+export const INVOICE_OWNER_KEYS = { sellerKeyOf: sellerKeyOfOrder, recipientKeyOf: recipientKeyOfOrder };
 
 // ── 실제 시트 (기본 인스턴스) ───────────────────────────────
 
@@ -130,3 +168,4 @@ const defaultService = createShipmentsService({
 });
 
 export const getShipmentsForShopName = defaultService.getShipmentsForShopName;
+export const getSheetSnapshot = defaultService.getSheetSnapshot;

@@ -9,6 +9,7 @@
  */
 
 import { isClaimBatch } from "./parse-order-history-csv";
+import { classifyClaim, type ClaimStatus } from "./claim-status";
 
 export type SheetCell = string | number | boolean | null | undefined;
 
@@ -504,6 +505,8 @@ export interface SellerOrderView {
   status: SellerShipmentStatus;
   /** 클레임(교환 재발송 등) 행 */
   isClaim: boolean;
+  /** 클레임 행만: 상태 문구 (기타 칸 원문은 넣지 않음) */
+  claim: Pick<ClaimStatus, "kind" | "stage" | "label"> | null;
 }
 
 /** 셀러 화면용: 허용 열만 새 객체로 복사 (매입가·연락처·주소·업체명 등은 넣지 않음) */
@@ -518,7 +521,13 @@ export function toSellerView(order: SheetOrder): SellerOrderView {
     invoiceNo: order.invoiceNo,
     status: sellerShipmentStatus(order),
     isClaim: order.isClaim,
+    claim: order.isClaim ? claimStatusOf(order) : null,
   };
+}
+
+/** 클레임 행 상태 (기타·발주·입금 칸 기준, lib/claim-status.ts) */
+export function claimStatusOf(order: Pick<SheetOrder, "etc" | "orderFlag" | "deposit">): ClaimStatus {
+  return classifyClaim({ etc: order.etc, orderFlag: order.orderFlag, deposit: order.deposit });
 }
 
 /** 셀러 화면 목록 = 셀러 범위로 거른 뒤 허용 열만 */

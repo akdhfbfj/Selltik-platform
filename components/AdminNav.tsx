@@ -20,6 +20,8 @@ import {
   MessagesSquare,
   Package,
   Package2,
+  PackageX,
+  RotateCcw,
   Users,
   X,
 } from "lucide-react";
@@ -34,6 +36,8 @@ const LINKS = [
   { href: "/admin/board", label: "업무·문의", icon: MessagesSquare },
   { href: "/admin/products", label: "공급가", icon: Package },
   { href: "/admin/orders", label: "발주 현황", icon: ClipboardList },
+  { href: "/admin/claims", label: "클레임", icon: RotateCcw },
+  { href: "/admin/missing-invoices", label: "송장 누락", icon: PackageX },
   { href: "/admin/finance", label: "자금 흐름", icon: BarChart3 },
   { href: "/inbox", label: "셀러 추천함", icon: Inbox },
   { href: "/", label: "업체 컨택", icon: Building2 },

@@ -55,6 +55,22 @@ export function getSheetNamesForShop(
   return [shopName.trim()];
 }
 
+/**
+ * 시트 업체명 표기 → DB 셀러명. 표에 없으면 표기 그대로 (운영진 집계용).
+ * 같은 셀러의 여러 표기(주주네·주주픽)를 한 셀러로 묶을 때 쓴다.
+ */
+export function shopNameForSheetLabel(
+  label: string,
+  aliases: Readonly<Record<string, readonly string[]>> = SELLER_SHEET_ALIASES
+): string {
+  const key = norm(label);
+  if (!key) return "";
+  for (const [shop, names] of Object.entries(aliases)) {
+    if (names.some((n) => norm(n) === key)) return shop;
+  }
+  return label.trim();
+}
+
 /** 한 표기가 두 셀러에 등록된 경우 목록 (있으면 안 됨) */
 export function findAliasConflicts(
   aliases: Readonly<Record<string, readonly string[]>> = SELLER_SHEET_ALIASES

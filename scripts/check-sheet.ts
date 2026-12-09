@@ -24,6 +24,9 @@ import {
   selectMakerTabs,
 } from "../lib/maker-tabs";
 import { buildShipmentList } from "../lib/shipments";
+import { INVOICE_OWNER_KEYS } from "../lib/shipments-server";
+import { buildClaimList, countBy } from "../lib/claims";
+import { buildMissingInvoicesReport, CHECK_LABELS } from "../lib/missing-invoices";
 import { SELLER_SHEET_ALIASES as SELLER_ALIASES } from "../lib/seller-aliases";
 import {
   filterBySeller,
@@ -146,17 +149,46 @@ async function main() {
 
   // 업체 탭 보완 적용 전/후 셀러 화면 상태 (셀러 화면과 같은 함수, 업체명 있는 모든 셀러 행)
   const allSellerNames = [...new Set(orders.filter((o) => !o.isInternal && o.sellerName).map((o) => o.sellerName))];
+  const resolvedInvoices = resolveInvoices(orders, makerIndex, INVOICE_OWNER_KEYS);
   const beforeList = buildShipmentList(orders, allSellerNames, today);
-  const afterList = buildShipmentList(orders, allSellerNames, today, { invoices: resolveInvoices(orders, makerIndex) });
+  const afterList = buildShipmentList(orders, allSellerNames, today, { invoices: resolvedInvoices });
   const statuses = ["발송됨", "송장 대기", "클레임 처리 중"] as const;
-  const countBy = (xs: typeof beforeList, s: string) => xs.filter((x) => x.status === s).length;
+  const countStatus = (xs: typeof beforeList, s: string) => xs.filter((x) => x.status === s).length;
   console.log(`\n[셀러 화면 상태 — 업체 탭 보완 적용 전 → 후] (셀러 행 ${afterList.length})`);
-  for (const s of statuses) line(`  ${s}`, `${countBy(beforeList, s)} → ${countBy(afterList, s)}`);
+  for (const s of statuses) line(`  ${s}`, `${countStatus(beforeList, s)} → ${countStatus(afterList, s)}`);
   const adminList = buildShipmentList(orders, allSellerNames, today, {
-    invoices: resolveInvoices(orders, makerIndex),
+    invoices: resolvedInvoices,
     includeAdminDetail: true,
   });
   line("  (운영진만) 번호 다름", adminList.filter((x) => x.admin?.conflict).length);
+  line("  (운영진만) 번호 중복 → 송장 대기", adminList.filter((x) => x.admin?.duplicateMakerInvoice).length);
+  line("  (운영진만) 종합 번호 중복 → 송장 대기", adminList.filter((x) => x.admin?.duplicateJonghapInvoice).length);
+  line("  (운영진만) 번호 여러 개", adminList.filter((x) => x.admin?.multipleNumbers).length);
+
+  // 클레임 상태 (셀러 화면 문구와 같은 판정)
+  const claimList = buildClaimList(orders, resolvedInvoices, today);
+  console.log(`\n[클레임 상태별] (클레임 ${claimList.length}, 셀틱 내부 제외)`);
+  for (const { value, count } of countBy(claimList, (c) => c.label)) line(`  ${value}`, count);
+  console.log("  업체별: " + countBy(claimList, (c) => c.maker).map((r) => `${r.value} ${r.count}`).join(", "));
+  console.log("  셀러별: " + countBy(claimList, (c) => c.seller).map((r) => `${r.value} ${r.count}`).join(", "));
+
+  // 송장 누락 발주서 (운영진 화면과 같은 함수)
+  const missing = buildMissingInvoicesReport(orders, resolvedInvoices, today);
+  const t = missing.totals;
+  console.log(
+    `\n[송장 누락 — 클레임 제외] 누락 ${t.missing} / 보정 대기 ${t.pendingFix} / 확인 필요(번호 중복) ${t.checkDuplicate} / 확인 필요(종합 번호 중복) ${t.checkDuplicateJonghap} / 확인 필요(번호 여러 개) ${t.checkMultiple} / 확인 필요(송장 칸 이상) ${t.checkMalformed}`
+  );
+  console.log(
+    `  ${"업체".padEnd(12)}${"누락".padStart(6)}${"발주일".padStart(6)}${"전체누락".padStart(6)}${"일부누락".padStart(6)}${"8일+".padStart(6)}${"보정대기".padStart(6)}`
+  );
+  for (const m of missing.makers) {
+    const stale8 = m.days.filter((d) => (d.elapsedDays ?? 0) >= 8).reduce((n, d) => n + d.missingCount, 0);
+    const cols = [m.missingCount, m.days.length, m.allMissingDays, m.partialMissingDays, stale8, m.pendingFixCount];
+    console.log(`  ${m.maker.padEnd(12)}${cols.map((n) => String(n).padStart(8)).join("")}`);
+  }
+  const checkBy = countBy(missing.checks.flatMap((c) => c.rows.map(() => `${CHECK_LABELS[c.kind]} · ${c.maker} · ${c.orderDate}`)), (k) => k);
+  console.log("  확인 필요 (구분 · 업체 · 발주일):");
+  for (const { value, count } of checkBy) line(`    ${value}`, count);
   const waitBucket = (xs: typeof beforeList, b: PendingAgeBucket) =>
     xs.filter((x) => x.status === "송장 대기" && pendingAgeBucket(x.orderDate, today) === b).length;
   for (const b of buckets) line(`  송장 대기 ${b}`, `${waitBucket(beforeList, b)} → ${waitBucket(afterList, b)}`);

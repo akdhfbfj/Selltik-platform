@@ -167,17 +167,60 @@ export interface InvoiceResolution {
     jonghap: { invoiceNo: string; courier: string };
     makerTab: { invoiceNo: string; courier: string; maker: string };
   } | null;
+  /**
+   * 업체 탭 송장번호가 다른 셀러의 주문에도 걸려 있어 쓰지 않은 경우 그 번호 (운영진 확인용).
+   * 이때 invoiceNo는 ''(셀러에게는 '송장 대기').
+   */
+  duplicateMakerInvoice: { invoiceNo: string; courier: string; maker: string } | null;
+  /**
+   * '종합' 송장번호가 다른 셀러 또는 같은 셀러의 다른 수령인 행에도 걸려 있어 쓰지 않은 경우 그 번호.
+   * 이때 invoiceNo는 ''(셀러에게는 '송장 대기'). 운영진 화면 '확인 필요(종합 번호 중복)'.
+   */
+  duplicateJonghapInvoice: { invoiceNo: string; courier: string } | null;
+  /** 쓰는 송장 칸(또는 막힌 업체 탭 칸)에 번호가 여러 개 */
+  multipleNumbers: boolean;
+  /**
+   * '종합' 송장 칸에 값은 있는데 송장번호 모양(9자리 이상 숫자)이 아님 — 칸 밀림 등.
+   * 이때 '종합' 값은 쓰지 않는다 (업체 탭에 있으면 그것으로 보완).
+   */
+  malformedJonghapInvoice: boolean;
+}
+
+/** 송장번호로 볼 수 있는 값인지: 하이픈·공백 뺀 9자리 이상 숫자 덩어리가 있음 */
+export function looksLikeInvoiceNo(text: string): boolean {
+  return /\d{9,}/.test(text.replace(/[-‐‑–—\s]/g, ""));
+}
+
+export interface ResolveInvoicesOptions<T> {
+  /**
+   * 행 → 셀러 구분값 (예: DB 셀러명). 주면 같은 업체 탭 송장번호가 서로 다른 셀러 행에 걸린 경우를 막는다.
+   * (예: 업체 탭에 손으로 입력한 번호가 다른 셀러 주문과 같은 경우)
+   */
+  sellerKeyOf?: (item: T) => string;
+  /**
+   * 행 → 수령인 구분값 (예: recipientKey(이름, 전화)). 주면 같은 셀러라도 수령인이 다르면 같은 번호를 막는다.
+   * 같은 수령인 여러 행(합포장)은 허용.
+   */
+  recipientKeyOf?: (item: T) => string;
+}
+
+/** 한 칸에 송장번호가 여러 개인지 (하이픈 뺀 9자리 이상 숫자 덩어리가 2개 이상) */
+export function hasMultipleInvoiceNumbers(text: string): boolean {
+  const runs = text.replace(/[-‐‑–—]/g, "").match(/\d{9,}/g);
+  return (runs?.length ?? 0) >= 2;
 }
 
 /**
  * 송장 정보 정하기: '종합' 우선, '종합'에 없으면 업체 탭의 송장번호·택배사.
  * 두 곳 번호가 다르면 conflict. (하이픈·공백 차이는 같은 번호)
+ * 같은 번호가 다른 셀러 행, 또는 같은 셀러의 다른 수령인 행에도 쓰이면(sellerKeyOf·recipientKeyOf) 쓰지 않는다.
  * index가 null이면(업체 탭을 못 읽음) '종합'만 쓴다.
  * 순번이 '종합' 전체 기준이어야 하므로 걸러내기 전의 전체 행을 넘긴다.
  */
 export function resolveInvoices<T extends MatchFields & { invoiceNo: string; courier: string }>(
   jonghapRows: readonly T[],
-  index: MakerIndex | null
+  index: MakerIndex | null,
+  options: ResolveInvoicesOptions<T> = {}
 ): Map<T, InvoiceResolution> {
   const out = new Map<T, InvoiceResolution>();
   const pairs: { item: T; makerRow: MakerTabRow | null }[] = index
@@ -185,16 +228,25 @@ export function resolveInvoices<T extends MatchFields & { invoiceNo: string; cou
     : jonghapRows.map((item) => ({ item, makerRow: null }));
 
   for (const { item, makerRow } of pairs) {
-    const j = normalizeInvoiceNo(item.invoiceNo);
-    const m = makerRow ? normalizeInvoiceNo(makerRow.invoiceNo) : "";
+    // 송장번호 모양이 아닌 값(칸 밀림 등)은 송장으로 쓰지 않는다
+    const jRaw = normalizeInvoiceNo(item.invoiceNo);
+    const j = jRaw && looksLikeInvoiceNo(item.invoiceNo) ? jRaw : "";
+    const m = makerRow && looksLikeInvoiceNo(makerRow.invoiceNo) ? normalizeInvoiceNo(makerRow.invoiceNo) : "";
     const maker = makerRow?.maker ?? null;
 
+    const base = {
+      maker,
+      conflict: null,
+      duplicateMakerInvoice: null,
+      duplicateJonghapInvoice: null,
+      malformedJonghapInvoice: !!jRaw && !j,
+    };
     if (j) {
       out.set(item, {
+        ...base,
         invoiceNo: item.invoiceNo,
         courier: item.courier,
         source: "jonghap",
-        maker,
         conflict:
           m && m !== j && makerRow
             ? {
@@ -202,20 +254,64 @@ export function resolveInvoices<T extends MatchFields & { invoiceNo: string; cou
                 makerTab: { invoiceNo: makerRow.invoiceNo, courier: makerRow.courier, maker: makerRow.maker },
               }
             : null,
+        multipleNumbers: hasMultipleInvoiceNumbers(item.invoiceNo),
       });
     } else if (m && makerRow) {
       out.set(item, {
+        ...base,
         invoiceNo: makerRow.invoiceNo,
-        courier: makerRow.courier || item.courier,
+        // '종합' 칸이 밀린 행이면 '종합' 택배사 칸도 믿지 않는다
+        courier: makerRow.courier || (base.malformedJonghapInvoice ? "" : item.courier),
         source: "maker_tab",
-        maker,
-        conflict: null,
+        multipleNumbers: hasMultipleInvoiceNumbers(makerRow.invoiceNo),
       });
     } else {
-      out.set(item, { invoiceNo: "", courier: item.courier, source: "none", maker, conflict: null });
+      out.set(item, {
+        ...base,
+        invoiceNo: "",
+        courier: base.malformedJonghapInvoice ? "" : item.courier,
+        source: "none",
+        multipleNumbers: false,
+      });
+    }
+  }
+
+  // 같은 번호가 다른 주문에 걸린 경우 막는다 (sellerKeyOf 필요)
+  //  - 다른 셀러 행, 또는 같은 셀러라도 다른 수령인(recipientKeyOf) 행에 같은 번호 → 셀러에게 숨김
+  //  - 같은 셀러·같은 수령인(합포장)은 허용
+  //  - '종합' 번호와 업체 탭 번호 모두 같은 규칙 (막기 전 번호 기준으로 판단)
+  const sellerKeyOf = options.sellerKeyOf;
+  if (sellerKeyOf) {
+    const recipientKeyOf = options.recipientKeyOf ?? (() => "");
+    const ownerKey = (item: T) => `${sellerKeyOf(item)}\u0000${recipientKeyOf(item)}`;
+    const ownersByNumber = new Map<string, Set<string>>();
+    for (const [item, r] of out) {
+      const n = normalizeInvoiceNo(r.invoiceNo);
+      if (!n) continue;
+      if (!ownersByNumber.has(n)) ownersByNumber.set(n, new Set());
+      ownersByNumber.get(n)!.add(ownerKey(item));
+    }
+    const shared = (r: InvoiceResolution) => (ownersByNumber.get(normalizeInvoiceNo(r.invoiceNo))?.size ?? 0) >= 2;
+    for (const [item, r] of [...out]) {
+      if (r.source === "none" || !shared(r)) continue;
+      const blocked = { invoiceNo: r.invoiceNo, courier: r.courier };
+      out.set(item, {
+        ...r,
+        invoiceNo: "",
+        courier: r.malformedJonghapInvoice ? "" : item.courier,
+        source: "none",
+        duplicateMakerInvoice: r.source === "maker_tab" ? { ...blocked, maker: r.maker ?? "" } : null,
+        duplicateJonghapInvoice: r.source === "jonghap" ? blocked : null,
+      });
     }
   }
   return out;
+}
+
+/** 수령인 구분: 이름(공백 제거) + 전화 끝 4자리. 합포장(같은 수령인) 판단용 */
+export function recipientKey(name: string, phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  return `${name.replace(/\s+/g, "")}|${digits.slice(-4)}`;
 }
 
 /**

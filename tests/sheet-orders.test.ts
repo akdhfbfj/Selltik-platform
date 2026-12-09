@@ -470,7 +470,7 @@ describe("셀러 분리", () => {
   it("toSellerView: 허용 열만, 상태 표시", () => {
     const views = buildSellerViews(orders, ["셀러A"]);
     assert.deepEqual(Object.keys(views[0]).sort(), [
-      "courier", "fileName", "invoiceNo", "isClaim", "orderDate", "productName", "quantity",
+      "claim", "courier", "fileName", "invoiceNo", "isClaim", "orderDate", "productName", "quantity",
       "recipientName", "status",
     ]);
     assert.equal(views[0].orderDate, "2026-12-01");

@@ -37,6 +37,12 @@ describe("getTrackingUrl", () => {
     assert.equal(new Set(urls).size, urls.length);
   });
 
+  it("한 칸에 번호가 여러 개면 첫 번호로 조회", () => {
+    const url = getTrackingUrl("CJ대한통운", "111111111111, 222222222222");
+    assert.ok(url?.endsWith("=111111111111"));
+    assert.ok(getTrackingUrl("로젠", "11111111111/22222222222")?.endsWith("/11111111111"));
+  });
+
   it("모르는 택배사·빈 송장번호는 null", () => {
     assert.equal(getTrackingUrl("가상택배", "123"), null);
     assert.equal(getTrackingUrl("롯데", ""), null);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Eye } from "lucide-react";
 import AdminNav from "@/components/AdminNav";
 import ShipmentList from "@/components/ShipmentList";
@@ -18,6 +18,8 @@ export default function AdminShipmentsPreviewPage() {
   const [items, setItems] = useState<ShipmentItem[]>([]);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [makerTabsUsed, setMakerTabsUsed] = useState(true);
+  /** 켜면 운영진 추가 정보(송장 출처·업체·번호 다름·시트 표기)를 숨겨 셀러 화면 그대로 */
+  const [sellerView, setSellerView] = useState(false);
   const [fetchedAt, setFetchedAt] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -54,6 +56,9 @@ export default function AdminShipmentsPreviewPage() {
     load();
   }, [load]);
 
+  // 셀러 응답과 같은 모양: 운영진 상세(admin)를 뺀 목록
+  const sellerItems = useMemo(() => items.map(({ admin: _admin, ...rest }) => rest), [items]);
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-slate-100">
       <AdminNav />
@@ -85,14 +90,23 @@ export default function AdminShipmentsPreviewPage() {
               </option>
             ))}
           </select>
-          {shopId && !loading && !error && (
+          {shopId && !loading && !error && !sellerView && (
             <span className="text-xs text-slate-500">
               시트 표기: {sheetNames.length ? sheetNames.join(", ") : "(없음 — 다른 셀러 표기와 겹쳐 아무것도 보이지 않음)"}
             </span>
           )}
+          <label className="ml-auto flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={sellerView}
+              onChange={(e) => setSellerView(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+            />
+            셀러 화면 그대로 보기
+          </label>
         </div>
 
-        {shopId && !loading && !error && !makerTabsUsed && sheetNames.length > 0 && (
+        {shopId && !sellerView && !loading && !error && !makerTabsUsed && sheetNames.length > 0 && (
           <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             업체 탭을 읽지 못해 &apos;종합&apos; 송장만으로 보여 주고 있습니다 (셀러 화면도 같음). 서버 로그를 확인하세요.
           </div>
@@ -101,7 +115,7 @@ export default function AdminShipmentsPreviewPage() {
         {shopId ? (
           <ShipmentList
             key={shopId}
-            items={items}
+            items={sellerView ? sellerItems : items}
             loading={loading}
             error={error}
             fetchedAt={fetchedAt}
