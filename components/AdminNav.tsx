@@ -84,7 +84,7 @@ export default function AdminNav() {
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
-          <nav className="hidden items-center gap-0.5 xl:flex">
+          <nav className="hidden items-center gap-0.5 lg:flex">
             {LINKS.map(({ href, label, icon: Icon }) => (
               <Link
                 key={href}
@@ -102,7 +102,7 @@ export default function AdminNav() {
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 xl:hidden"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden"
             aria-label={menuOpen ? "메뉴 닫기" : "메뉴 열기"}
             aria-expanded={menuOpen}
           >
@@ -124,11 +124,11 @@ export default function AdminNav() {
         <>
           <button
             type="button"
-            className="fixed inset-0 z-30 bg-slate-900/20 xl:hidden"
+            className="fixed inset-0 z-30 bg-slate-900/20 lg:hidden"
             aria-label="메뉴 닫기"
             onClick={() => setMenuOpen(false)}
           />
-          <nav className="relative z-40 border-t border-slate-200 bg-white px-4 py-2 xl:hidden">
+          <nav className="relative z-40 border-t border-slate-200 bg-white px-4 py-2 lg:hidden">
             <div className="flex flex-col gap-0.5">
               {LINKS.map(({ href, label, icon: Icon }) => (
                 <Link
